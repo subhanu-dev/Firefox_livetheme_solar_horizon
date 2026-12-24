@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "Solar Horizon Live Theme",
+  "version": "3.2.0",
+  "author": "Chamaka",
+  "description": "Dynamic Firefox tab and search bar theme with a live sun and moon arc, real photographic ocean waves, and a starry dark-mode night.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "solar-horizon-theme@chamaka.dev",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none';"
+  },
+  "permissions": [
+    "theme",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "scripts": [
+      "solar-engine.js",
+      "background.js"
+    ]
+  },
+  "icons": {
+    "48": "assets/icon-48.png",
+    "96": "assets/icon-96.png",
+    "128": "assets/icon-128.png"
+  },
+  "action": {
+    "default_title": "Solar Horizon",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "48": "assets/icon-48.png",
+      "96": "assets/icon-96.png",
+      "128": "assets/icon-128.png"
+    }
+  }
+}
