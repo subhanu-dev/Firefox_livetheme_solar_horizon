@@ -30,7 +30,9 @@ $Files = @(
   "assets/icon-96.png",
   "assets/icon-128.png",
   "assets/ocean-day.png",
-  "assets/ocean-night.png"
+  "assets/ocean-night.png",
+  "assets/clouds-day.png",
+  "assets/clouds-night.png"
 )
 
 $FileStream = [System.IO.File]::Open($ZipPath, [System.IO.FileMode]::CreateNew)

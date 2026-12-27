@@ -7,17 +7,20 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <main class="popup">
+  <main class="popup" data-period="day">
     <header class="header">
-      <div class="title-group">
-        <h1 class="title">Solar Horizon</h1>
-        <p id="phase-subtitle" class="subtitle">Loading live sky…</p>
+      <div class="brand">
+        <img src="../assets/icon-48.png" alt="" class="brand-icon" width="28" height="28">
+        <div class="title-group">
+          <h1 class="title">Solar Horizon</h1>
+          <p id="phase-subtitle" class="subtitle">Loading live sky…</p>
+        </div>
       </div>
       <span id="time-badge" class="time-badge">--:--</span>
     </header>
 
     <section class="preview-card" aria-label="Live horizon preview">
-      <canvas id="solar-preview" width="292" height="78"></canvas>
+      <canvas id="solar-preview" width="304" height="88"></canvas>
       <div class="arc-labels">
         <span>East · Sunrise</span>
         <span>Midday</span>
@@ -44,10 +47,30 @@
           value="1090"
           aria-label="Time of day"
         >
+        <div class="slider-ticks" aria-hidden="true">
+          <span>12a</span>
+          <span>6a</span>
+          <span>12p</span>
+          <span>6p</span>
+          <span>12a</span>
+        </div>
       </div>
     </section>
 
     <footer class="controls">
+      <label class="toggle-row" for="clouds-toggle">
+        <span class="row-copy">
+          <span class="row-label">Moving clouds</span>
+          <span class="row-hint">Drift realistic clouds across the sky &amp; sun</span>
+        </span>
+        <span class="switch">
+          <input id="clouds-toggle" type="checkbox">
+          <span class="slider"></span>
+        </span>
+      </label>
+
+      <div class="controls-divider" aria-hidden="true"></div>
+
       <label class="toggle-row" for="enabled-toggle">
         <span class="row-copy">
           <span class="row-label">Enable theme</span>

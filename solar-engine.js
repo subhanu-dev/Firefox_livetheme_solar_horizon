@@ -8,7 +8,8 @@
   const DEFAULT_PREFS = Object.freeze({
     enabled: true,
     timeMode: "auto",      // "auto" | "manual"
-    manualMinutes: 1090    // 18:10 (Golden Sunset)
+    manualMinutes: 1090,   // 18:10 (Golden Sunset)
+    showClouds: true
   });
 
   function clamp(value, min, max) {
@@ -48,8 +49,9 @@
     const manualMinutes = Number.isFinite(parsedMin)
       ? clamp(Math.round(parsedMin), 0, 1439)
       : DEFAULT_PREFS.manualMinutes;
+    const showClouds = typeof src.showClouds === "boolean" ? src.showClouds : DEFAULT_PREFS.showClouds;
 
-    return { enabled, timeMode, manualMinutes };
+    return { enabled, timeMode, manualMinutes, showClouds };
   }
 
   function getEffectiveMinutes(prefsInput) {
@@ -286,6 +288,7 @@
     }
 
     const oceanAsset = isDay ? "assets/ocean-day.png" : "assets/ocean-night.png";
+    const cloudAsset = isDay ? "assets/clouds-day.png" : "assets/clouds-night.png";
 
     const themeColors = isDay
       ? {
@@ -389,6 +392,7 @@
       moonY: bodyY,
       moonRadius: 0,
       oceanAsset,
+      cloudAsset,
       palette,
       themeColors
     };
@@ -741,6 +745,27 @@
     paintSkyAndWaterGlow(ctx, state);
 
     const overlayDataUrl = canvas.toDataURL("image/png");
+
+    // When clouds are enabled, place the packaged APNG clouds in theme_frame (top layer)
+    // so they drift realistically IN FRONT of the live sun / stars.
+    if (prefs.showClouds) {
+      return {
+        state,
+        theme: {
+          images: {
+            theme_frame: state.cloudAsset,
+            additional_backgrounds: [overlayDataUrl, state.oceanAsset]
+          },
+          colors: state.themeColors,
+          properties: {
+            additional_backgrounds_alignment: ["right top", "left top"],
+            additional_backgrounds_tiling: ["no-repeat", "repeat-x"],
+            color_scheme: "dark",
+            content_color_scheme: "system"
+          }
+        }
+      };
+    }
 
     return {
       state,

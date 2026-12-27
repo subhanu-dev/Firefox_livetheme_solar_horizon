@@ -4,28 +4,58 @@
   const api = globalThis.browser ?? globalThis.chrome;
   const Engine = globalThis.SolarEngine;
 
+  const popupRoot = document.querySelector(".popup");
   const phaseSubtitle = document.getElementById("phase-subtitle");
   const timeBadge = document.getElementById("time-badge");
   const previewCanvas = document.getElementById("solar-preview");
   const previewCtx = previewCanvas.getContext("2d");
   const timeSlider = document.getElementById("time-slider");
+  const cloudsToggle = document.getElementById("clouds-toggle");
   const enabledToggle = document.getElementById("enabled-toggle");
   const pillButtons = Array.from(document.querySelectorAll(".pill-btn"));
 
-  // Preload photographic ocean images for the live popup preview canvas
+  const PREVIEW_CSS_W = 304;
+  const PREVIEW_CSS_H = 88;
+  const PREVIEW_HORIZON_Y = 44;
+
+  // Setup crisp HiDPI canvas matching exact CSS dimensions (uniform 1:1 coordinates = round sun!)
+  function setupHiDpiCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    previewCanvas.width = Math.round(PREVIEW_CSS_W * dpr);
+    previewCanvas.height = Math.round(PREVIEW_CSS_H * dpr);
+    previewCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  setupHiDpiCanvas();
+
+  // Preload seamless photographic ocean strips (800px wide covers the 304px preview with zero tiling seam)
   const dayOceanImg = new Image();
   dayOceanImg.src = "../assets/ocean-day.png";
   const nightOceanImg = new Image();
   nightOceanImg.src = "../assets/ocean-night.png";
 
+  // Preload realistic moving cloud strips (frame 0 drifts smoothly over the preview sun / stars)
+  const dayCloudImg = new Image();
+  dayCloudImg.src = "../assets/clouds-day.png";
+  const nightCloudImg = new Image();
+  nightCloudImg.src = "../assets/clouds-night.png";
+
   let prefs = { ...Engine.DEFAULT_PREFS };
   let lastFastSend = 0;
   let commitTimer = null;
+  let previewStart = performance.now();
+
+  function rgbCss(rgb, alpha = 1) {
+    if (alpha >= 1) {
+      return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+    }
+    return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
+  }
 
   function updateUI() {
     const minutes = Engine.getEffectiveMinutes(prefs);
     const state = Engine.computeSolarState(minutes, 1600);
 
+    popupRoot.dataset.period = state.isDay ? "day" : "night";
     timeSlider.value = String(minutes);
     timeBadge.textContent = state.timeLabel;
 
@@ -49,28 +79,201 @@
       }
     });
 
+    cloudsToggle.checked = prefs.showClouds;
     enabledToggle.checked = prefs.enabled;
   }
 
-  function renderPreviewLoop() {
+  /**
+   * Renders the popup mini preview in uniform 1:1 CSS pixels so the sun is always
+   * a crisp, undistorted circle and the ocean texture has zero tiling seams.
+   */
+  function drawPopupPreview() {
     const minutes = Engine.getEffectiveMinutes(prefs);
     const state = Engine.computeSolarState(minutes, 1600);
+    const p = state.palette;
+    const W = PREVIEW_CSS_W;
+    const H = PREVIEW_CSS_H;
+    const HY = PREVIEW_HORIZON_Y;
 
-    const previewW = previewCanvas.width;
-    const previewH = previewCanvas.height;
-    const scaleX = previewW / state.viewportWidth;
-    const scaleY = previewH / 108;
+    previewCtx.clearRect(0, 0, W, H);
 
-    previewCtx.clearRect(0, 0, previewW, previewH);
-    previewCtx.save();
-    previewCtx.translate(-state.visibleLeft * scaleX, 0);
-    Engine.paintSkyAndWaterGlow(previewCtx, state, {
-      scaleX,
-      scaleY,
-      previewOceanImg: state.isDay ? dayOceanImg : nightOceanImg
-    });
-    previewCtx.restore();
+    // 1. Ocean strip (centered source crop from 800px wide ocean PNG => zero vertical seams)
+    const oceanImg = state.isDay ? dayOceanImg : nightOceanImg;
+    if (oceanImg.complete && oceanImg.naturalWidth > 0) {
+      const srcW = Math.min(oceanImg.naturalWidth, 560);
+      const srcX = Math.round((oceanImg.naturalWidth - srcW) * 0.5);
+      const srcSeaY = Engine.HORIZON_Y;
+      const srcSeaH = Math.round((H - HY) * (srcW / W));
+      previewCtx.drawImage(oceanImg, srcX, srcSeaY, srcW, srcSeaH, 0, HY, W, H - HY);
+    } else {
+      const fallbackSea = previewCtx.createLinearGradient(0, HY, 0, H);
+      fallbackSea.addColorStop(0, state.isDay ? "#1852ad" : "#0a1c42");
+      fallbackSea.addColorStop(1, state.isDay ? "#081e4c" : "#040b1d");
+      previewCtx.fillStyle = fallbackSea;
+      previewCtx.fillRect(0, HY, W, H - HY);
+    }
 
+    // 2. Sky gradient above horizon
+    const skyGrad = previewCtx.createLinearGradient(0, 0, 0, HY);
+    skyGrad.addColorStop(0, rgbCss(p.skyTop));
+    skyGrad.addColorStop(0.58, rgbCss(p.skyMid));
+    skyGrad.addColorStop(1, rgbCss(p.skyHorizon));
+    previewCtx.fillStyle = skyGrad;
+    previewCtx.fillRect(0, 0, W, HY);
+
+    // 3. Stars at night (sparse & crisp matching the theme sky)
+    if (!state.isDay && oceanImg.complete && oceanImg.naturalWidth > 0) {
+      previewCtx.drawImage(oceanImg, 120, 0, W, Engine.HORIZON_Y, 0, 0, W, HY);
+    }
+
+    // 4. Subtle dashed solar arc path during daytime
+    if (state.isDay) {
+      previewCtx.save();
+      previewCtx.beginPath();
+      previewCtx.rect(0, 0, W, HY);
+      previewCtx.clip();
+      previewCtx.setLineDash([2.5, 3.5]);
+      previewCtx.strokeStyle = "rgba(255, 240, 210, 0.24)";
+      previewCtx.lineWidth = 1;
+      previewCtx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const u = i / 32;
+        const elev = Math.sin(Math.PI * u);
+        const ax = W * (0.14 + 0.72 * u);
+        const ay = (HY + 14) - 41 * Math.pow(elev, 0.56);
+        if (i === 0) previewCtx.moveTo(ax, ay);
+        else previewCtx.lineTo(ax, ay);
+      }
+      previewCtx.stroke();
+      previewCtx.restore();
+    }
+
+    // 5. Perfectly round sun with atmospheric corona & wave-matched golden water reflection
+    if (state.isDay && state.bodyRadius > 0) {
+      const t = (state.bodyX - state.visibleLeft - state.viewportWidth * 0.18) / (state.viewportWidth * 0.57);
+      const tClamped = Math.max(0, Math.min(1, t));
+      const elev = Math.sin(Math.PI * tClamped);
+      const sunX = W * (0.14 + 0.72 * tClamped);
+      const sunY = (HY + 14) - 41 * Math.pow(elev, 0.56);
+      const sunR = 11.5 + 2 * (1 - elev);
+      const visibility = Math.max(0, Math.min(1, (HY + sunR * 1.15 - sunY) / (sunR * 1.1)));
+
+      if (visibility > 0.01) {
+        // Sky glow + crisp round sun disc clipped at the horizon
+        previewCtx.save();
+        previewCtx.beginPath();
+        previewCtx.rect(0, 0, W, HY);
+        previewCtx.clip();
+
+        const haloR = sunR * (elev < 0.45 ? 3.8 : 3.2);
+        const haloGrad = previewCtx.createRadialGradient(sunX, sunY, sunR * 0.25, sunX, sunY, haloR);
+        haloGrad.addColorStop(0, rgbCss(p.halo, 0.65 * visibility));
+        haloGrad.addColorStop(0.45, rgbCss(p.halo, 0.22 * visibility));
+        haloGrad.addColorStop(1, rgbCss(p.skyHorizon, 0));
+        previewCtx.fillStyle = haloGrad;
+        previewCtx.beginPath();
+        previewCtx.arc(sunX, sunY, haloR, 0, Math.PI * 2);
+        previewCtx.fill();
+
+        const sunGrad = previewCtx.createRadialGradient(
+          sunX, sunY - sunR * 0.18, sunR * 0.12,
+          sunX, sunY, sunR
+        );
+        sunGrad.addColorStop(0, "#ffffff");
+        sunGrad.addColorStop(0.75, rgbCss(p.glintCore));
+        sunGrad.addColorStop(1, rgbCss(p.halo));
+        previewCtx.fillStyle = sunGrad;
+        previewCtx.beginPath();
+        previewCtx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        previewCtx.fill();
+        previewCtx.restore();
+
+        // Warm golden reflection shimmer on the water directly beneath the sun
+        previewCtx.save();
+        previewCtx.beginPath();
+        previewCtx.rect(0, HY, W, H - HY);
+        previewCtx.clip();
+
+        previewCtx.save();
+        previewCtx.translate(sunX, HY + 1);
+        previewCtx.scale(2.1, 1);
+        const glow = previewCtx.createRadialGradient(0, 0, 2, 0, 0, 32);
+        glow.addColorStop(0, `rgba(255, 224, 152, ${(0.28 * visibility).toFixed(3)})`);
+        glow.addColorStop(0.45, `rgba(255, 134, 38, ${(0.12 * visibility).toFixed(3)})`);
+        glow.addColorStop(1, "rgba(255, 110, 20, 0)");
+        previewCtx.fillStyle = glow;
+        previewCtx.beginPath();
+        previewCtx.arc(0, 0, 32, 0, Math.PI * 2);
+        previewCtx.fill();
+        previewCtx.restore();
+
+        // Crisp broken-water golden glint lines
+        const rows = 10;
+        for (let r = 0; r < rows; r++) {
+          const d = r / (rows - 1);
+          const ry = HY + 2 + d * 34;
+          const halfW = (sunR * 0.95) * (1 - d * 0.45) + d * 14 * (elev < 0.45 ? 1.2 : 0.85);
+          const alpha = 0.52 * visibility * (1 - d * 0.72);
+          const g = previewCtx.createLinearGradient(sunX - halfW, ry, sunX + halfW, ry);
+          const col = r < 4 ? p.glintCore : p.glintWarm;
+          g.addColorStop(0, rgbCss(col, 0));
+          g.addColorStop(0.5, rgbCss(col, alpha));
+          g.addColorStop(1, rgbCss(col, 0));
+          previewCtx.fillStyle = g;
+          previewCtx.fillRect(sunX - halfW, ry, halfW * 2, 1.0 + d * 0.8);
+        }
+        previewCtx.restore();
+      }
+    }
+
+    // 5b. Realistic drifting clouds in front of the sun / stars when enabled
+    if (prefs.showClouds) {
+      const cloudImg = state.isDay ? dayCloudImg : nightCloudImg;
+      if (cloudImg.complete && cloudImg.naturalWidth > 0) {
+        const cw = cloudImg.naturalWidth;
+        const elapsedSec = (performance.now() - previewStart) / 1000;
+        // Slow multi-directional coastal drift matching the theme APNG
+        const driftX = -(((elapsedSec * 1.8) + 120) % cw);
+        const counterDriftX = (((elapsedSec * 1.1) + cw * 0.5) % cw) - cw;
+        previewCtx.save();
+        previewCtx.beginPath();
+        previewCtx.rect(0, 0, W, HY);
+        previewCtx.clip();
+        for (let tx = driftX; tx < W; tx += cw) {
+          previewCtx.drawImage(cloudImg, tx, 0, cw, HY);
+        }
+        // Subtle opposing upper-sky drift (left -> right)
+        previewCtx.globalAlpha = 0.36;
+        previewCtx.beginPath();
+        previewCtx.rect(0, 0, W, 24);
+        previewCtx.clip();
+        for (let tx = counterDriftX; tx < W; tx += cw) {
+          previewCtx.drawImage(cloudImg, tx, 0, cw, 24);
+        }
+        previewCtx.restore();
+      }
+    }
+
+    // 6. Crisp horizon highlight line
+    const rim = previewCtx.createLinearGradient(0, HY, W, HY);
+    if (state.isDay) {
+      const t = Math.max(0, Math.min(1, (state.bodyX - state.visibleLeft - state.viewportWidth * 0.18) / (state.viewportWidth * 0.57)));
+      const u = Math.max(0.08, Math.min(0.92, 0.14 + 0.72 * t));
+      rim.addColorStop(0, rgbCss(p.halo, 0.25));
+      rim.addColorStop(Math.max(0, u - 0.16), rgbCss(p.halo, 0.5));
+      rim.addColorStop(u, "rgba(255, 248, 224, 0.92)");
+      rim.addColorStop(Math.min(1, u + 0.16), rgbCss(p.halo, 0.5));
+      rim.addColorStop(1, rgbCss(p.halo, 0.25));
+    } else {
+      rim.addColorStop(0, "rgba(72, 118, 182, 0.34)");
+      rim.addColorStop(1, "rgba(72, 118, 182, 0.34)");
+    }
+    previewCtx.fillStyle = rim;
+    previewCtx.fillRect(0, HY - 0.5, W, 1.2);
+  }
+
+  function renderPreviewLoop() {
+    drawPopupPreview();
     window.requestAnimationFrame(renderPreviewLoop);
   }
 
@@ -133,9 +336,18 @@
     }, 180);
   });
 
+  cloudsToggle.addEventListener("change", () => {
+    saveAndApplyFull({ showClouds: cloudsToggle.checked });
+  });
+
   enabledToggle.addEventListener("change", () => {
     saveAndApplyFull({ enabled: enabledToggle.checked });
   });
+
+  dayOceanImg.addEventListener("load", drawPopupPreview);
+  nightOceanImg.addEventListener("load", drawPopupPreview);
+  dayCloudImg.addEventListener("load", drawPopupPreview);
+  nightCloudImg.addEventListener("load", drawPopupPreview);
 
   async function init() {
     try {

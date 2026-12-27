@@ -106,7 +106,7 @@
     if (areaName !== "local") {
       return;
     }
-    if (changes.enabled || changes.timeMode || changes.manualMinutes) {
+    if (changes.enabled || changes.timeMode || changes.manualMinutes || changes.showClouds) {
       scheduleRender({});
     }
   });
