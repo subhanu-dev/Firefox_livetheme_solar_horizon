@@ -33,11 +33,63 @@
   const nightOceanImg = new Image();
   nightOceanImg.src = "../assets/ocean-night.png";
 
-  // Preload realistic moving cloud strips (frame 0 drifts smoothly over the preview sun / stars)
+  // Preload realistic moving cloud strips and snapshot frame 0 into seamless static
+  // offscreen canvases so the popup glides smoothly at 60fps with zero APNG tick conflict.
   const dayCloudImg = new Image();
   dayCloudImg.src = "../assets/clouds-day.png";
   const nightCloudImg = new Image();
   nightCloudImg.src = "../assets/clouds-night.png";
+  let dayCloudStrip = null;
+  let nightCloudStrip = null;
+
+  function buildSeamlessPreviewStrip(img) {
+    const TILE_W = 1200;
+    const FADE_W = 160;
+    const SRC_X = 200;
+    const H = PREVIEW_HORIZON_Y;
+    if (!img.complete || img.naturalWidth < SRC_X + TILE_W + FADE_W) {
+      return null;
+    }
+    const temp = document.createElement("canvas");
+    temp.width = TILE_W + FADE_W;
+    temp.height = H;
+    const tCtx = temp.getContext("2d");
+    tCtx.drawImage(img, SRC_X, 0, TILE_W + FADE_W, H, 0, 0, TILE_W + FADE_W, H);
+    const fullData = tCtx.getImageData(0, 0, TILE_W + FADE_W, H).data;
+
+    const strip = document.createElement("canvas");
+    strip.width = TILE_W;
+    strip.height = H;
+    const sCtx = strip.getContext("2d");
+    const out = sCtx.createImageData(TILE_W, H);
+    const dst = out.data;
+    const fullStride = (TILE_W + FADE_W) * 4;
+    const dstStride = TILE_W * 4;
+
+    for (let y = 0; y < H; y++) {
+      const fRow = y * fullStride;
+      const dRow = y * dstStride;
+      for (let x = 0; x < TILE_W; x++) {
+        const di = dRow + x * 4;
+        const si = fRow + x * 4;
+        if (x < FADE_W) {
+          const ti = fRow + (TILE_W + x) * 4;
+          const t = x / FADE_W;
+          dst[di + 0] = Math.round(fullData[ti + 0] * (1 - t) + fullData[si + 0] * t);
+          dst[di + 1] = Math.round(fullData[ti + 1] * (1 - t) + fullData[si + 1] * t);
+          dst[di + 2] = Math.round(fullData[ti + 2] * (1 - t) + fullData[si + 2] * t);
+          dst[di + 3] = Math.round(fullData[ti + 3] * (1 - t) + fullData[si + 3] * t);
+        } else {
+          dst[di + 0] = fullData[si + 0];
+          dst[di + 1] = fullData[si + 1];
+          dst[di + 2] = fullData[si + 2];
+          dst[di + 3] = fullData[si + 3];
+        }
+      }
+    }
+    sCtx.putImageData(out, 0, 0);
+    return strip;
+  }
 
   let prefs = { ...Engine.DEFAULT_PREFS };
   let lastFastSend = 0;
@@ -228,27 +280,19 @@
 
     // 5b. Realistic drifting clouds in front of the sun / stars when enabled
     if (prefs.showClouds) {
-      const cloudImg = state.isDay ? dayCloudImg : nightCloudImg;
-      if (cloudImg.complete && cloudImg.naturalWidth > 0) {
-        const cw = cloudImg.naturalWidth;
+      const strip = state.isDay ? dayCloudStrip : nightCloudStrip;
+      const fallbackImg = state.isDay ? dayCloudImg : nightCloudImg;
+      const cloudSource = strip || (fallbackImg.complete && fallbackImg.naturalWidth > 0 ? fallbackImg : null);
+      if (cloudSource) {
+        const cw = cloudSource.width || cloudSource.naturalWidth;
         const elapsedSec = (performance.now() - previewStart) / 1000;
-        // Slow multi-directional coastal drift matching the theme APNG
-        const driftX = -(((elapsedSec * 1.8) + 120) % cw);
-        const counterDriftX = (((elapsedSec * 1.1) + cw * 0.5) % cw) - cw;
+        const driftX = -(((elapsedSec * 4.5) + 180) % cw);
         previewCtx.save();
         previewCtx.beginPath();
         previewCtx.rect(0, 0, W, HY);
         previewCtx.clip();
         for (let tx = driftX; tx < W; tx += cw) {
-          previewCtx.drawImage(cloudImg, tx, 0, cw, HY);
-        }
-        // Subtle opposing upper-sky drift (left -> right)
-        previewCtx.globalAlpha = 0.36;
-        previewCtx.beginPath();
-        previewCtx.rect(0, 0, W, 24);
-        previewCtx.clip();
-        for (let tx = counterDriftX; tx < W; tx += cw) {
-          previewCtx.drawImage(cloudImg, tx, 0, cw, 24);
+          previewCtx.drawImage(cloudSource, tx, 0, cw, HY);
         }
         previewCtx.restore();
       }
@@ -346,8 +390,14 @@
 
   dayOceanImg.addEventListener("load", drawPopupPreview);
   nightOceanImg.addEventListener("load", drawPopupPreview);
-  dayCloudImg.addEventListener("load", drawPopupPreview);
-  nightCloudImg.addEventListener("load", drawPopupPreview);
+  dayCloudImg.addEventListener("load", () => {
+    dayCloudStrip = buildSeamlessPreviewStrip(dayCloudImg);
+    drawPopupPreview();
+  });
+  nightCloudImg.addEventListener("load", () => {
+    nightCloudStrip = buildSeamlessPreviewStrip(nightCloudImg);
+    drawPopupPreview();
+  });
 
   async function init() {
     try {
