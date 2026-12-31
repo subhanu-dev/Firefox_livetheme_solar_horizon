@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Solar Horizon Live Theme",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "author": "Chamaka",
-  "description": "Dynamic Firefox tab, search bar, and sidebar theme with a live time-of-day sun arc, ocean waves, and a starry dark-mode night.",
+  "description": "Dynamic Firefox tab, search bar, and sidebar theme with a live sun arc, drifting clouds, ocean waves, and a starry night sky.",
   "browser_specific_settings": {
     "gecko": {
       "id": "solar-horizon-theme@chamaka.dev",

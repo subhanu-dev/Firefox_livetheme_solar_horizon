@@ -202,8 +202,7 @@
 
     // 5. Perfectly round sun with atmospheric corona & wave-matched golden water reflection
     if (state.isDay && state.bodyRadius > 0) {
-      const t = (state.bodyX - state.visibleLeft - state.viewportWidth * 0.18) / (state.viewportWidth * 0.57);
-      const tClamped = Math.max(0, Math.min(1, t));
+      const tClamped = Math.max(0, Math.min(1, state.dayProgress ?? 0.5));
       const elev = Math.sin(Math.PI * tClamped);
       const sunX = W * (0.14 + 0.72 * tClamped);
       const sunY = (HY + 14) - 41 * Math.pow(elev, 0.56);
@@ -301,7 +300,7 @@
     // 6. Crisp horizon highlight line
     const rim = previewCtx.createLinearGradient(0, HY, W, HY);
     if (state.isDay) {
-      const t = Math.max(0, Math.min(1, (state.bodyX - state.visibleLeft - state.viewportWidth * 0.18) / (state.viewportWidth * 0.57)));
+      const t = Math.max(0, Math.min(1, state.dayProgress ?? 0.5));
       const u = Math.max(0.08, Math.min(0.92, 0.14 + 0.72 * t));
       rim.addColorStop(0, rgbCss(p.halo, 0.25));
       rim.addColorStop(Math.max(0, u - 0.16), rgbCss(p.halo, 0.5));
@@ -407,6 +406,7 @@
       prefs = { ...Engine.DEFAULT_PREFS };
     }
     updateUI();
+    api.runtime.sendMessage({ type: "SYNC_WINDOW_BOUNDS" }).catch(() => {});
     window.requestAnimationFrame(renderPreviewLoop);
   }
 

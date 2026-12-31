@@ -253,10 +253,10 @@
    */
   function computeSolarState(minutesOfDay, rawViewportWidth = 1600) {
     const minutes = ((minutesOfDay % 1440) + 1440) % 1440;
-    const viewportWidth = clamp(Math.round(rawViewportWidth || 1600), 800, 2600);
-    const bannerWidth = clamp(Math.max(1920, viewportWidth), 1920, 2800);
-    const visibleLeft = bannerWidth - viewportWidth;
-    const visibleRight = bannerWidth;
+    const viewportWidth = clamp(Math.round(rawViewportWidth || 1600), 320, 3840);
+    const bannerWidth = clamp(Math.max(1920, viewportWidth), 1920, 3840);
+    const visibleLeft = Math.round((bannerWidth - viewportWidth) * 0.5);
+    const visibleRight = visibleLeft + viewportWidth;
 
     const palette = samplePalette(minutes);
     const phaseLabel = getPhaseLabel(minutes);
@@ -270,15 +270,20 @@
     let bodyY;
     let bodyRadius;
     let elevation;
+    let dayProgress = 0.5;
 
     if (isDay) {
       const t = (minutes - DAY_START) / (DAY_END - DAY_START); // 0..1 East -> West
+      dayProgress = t;
       elevation = Math.sin(Math.PI * t);
-      // 18%..75% aligns directly with the Search Bar (#urlbar) width
-      bodyX = visibleLeft + viewportWidth * (0.18 + 0.57 * t);
+      const narrowT = clamp((viewportWidth - 360) / 340, 0, 1);
+      const arcStart = lerp(0.22, 0.18, narrowT);
+      const arcEnd = lerp(0.72, 0.75, narrowT);
+      bodyX = visibleLeft + viewportWidth * (arcStart + (arcEnd - arcStart) * t);
       // Rises smoothly through y=44 horizon at 06:05, peaks at y=16 midday, sets through y=44 at 18:10
       bodyY = 71 - 55 * Math.pow(elevation, 0.46);
-      bodyRadius = 21 + 4 * (1 - elevation);
+      const radiusScale = lerp(0.82, 1.0, narrowT);
+      bodyRadius = (21 + 4 * (1 - elevation)) * radiusScale;
     } else {
       // Night: no moon — only blinking stars (rendered inside ocean-night-*.png)
       elevation = 0;
@@ -376,6 +381,7 @@
       hasSun: isDay,
       hasMoon: false,
       elevation,
+      dayProgress,
       bannerWidth,
       bannerHeight: BANNER_HEIGHT,
       horizonY: HORIZON_Y,
@@ -602,6 +608,7 @@
     }
 
     if (bodyVisibility > 0.02) {
+      const widthScale = clamp(state.viewportWidth / 1200, 0.55, 1);
       // Subtle ambient subsurface warmth right below the horizon (keeps real wave texture vivid)
       const spreadX = state.isDay ? (isLowBody ? 2.4 : 1.75) : 1.45;
       const glowRadius = 52;
@@ -629,7 +636,7 @@
       const K2 = (2 * Math.PI * 5) / 800;
       if (state.isDay) {
         const ribbonRows = 14;
-        const ribbonSpread = isLowBody ? 96 : 62;
+        const ribbonSpread = (isLowBody ? 96 : 62) * widthScale;
         for (let r = 0; r < ribbonRows; r++) {
           const d = r / (ribbonRows - 1);
           const dy = 1.5 + 52.5 * Math.pow(d, 1.45);
@@ -665,7 +672,7 @@
 
       // Natural broken-water sun refraction wavelets modulated by wave crests
       const maxDepthPx = state.isDay ? 54 : 40;
-      const fanSpread = state.isDay ? (isLowBody ? 86 : 54) : 38;
+      const fanSpread = (state.isDay ? (isLowBody ? 86 : 54) : 38) * widthScale;
       const waveletCount = state.isDay ? REFRACTION_WAVELETS.length : 65;
 
       for (let i = 0; i < waveletCount; i++) {
@@ -716,16 +723,18 @@
     ctx.fillStyle = rimGrad;
     ctx.fillRect(0, HY - 0.5, W, 1.5);
 
-    // 6. Subtle left-edge feather into frame color for ultrawide displays
-    if (scaleX === 1 && !nightSkyFromAsset) {
-      const feather = ctx.createLinearGradient(0, 0, 120, 0);
-      feather.addColorStop(0, rgbCss(p.skyTop, skyAlpha));
-      feather.addColorStop(1, rgbCss(p.skyTop, 0));
-      ctx.fillStyle = feather;
-      ctx.fillRect(0, 0, 120, HY);
-    }
-
     ctx.restore();
+  }
+
+  let cachedEmptyFrameDataUrl = null;
+  function getEmptyFrameDataUrl() {
+    if (!cachedEmptyFrameDataUrl) {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      cachedEmptyFrameDataUrl = c.toDataURL("image/png");
+    }
+    return cachedEmptyFrameDataUrl;
   }
 
   /**
@@ -746,38 +755,20 @@
 
     const overlayDataUrl = canvas.toDataURL("image/png");
 
+    // Keep overlay centered symmetrically ("center top") across all window widths.
     // When clouds are enabled, place the packaged APNG clouds in theme_frame (top layer)
     // so they drift realistically IN FRONT of the live sun / stars.
-    if (prefs.showClouds) {
-      return {
-        state,
-        theme: {
-          images: {
-            theme_frame: state.cloudAsset,
-            additional_backgrounds: [overlayDataUrl, state.oceanAsset]
-          },
-          colors: state.themeColors,
-          properties: {
-            additional_backgrounds_alignment: ["right top", "left top"],
-            additional_backgrounds_tiling: ["no-repeat", "repeat-x"],
-            color_scheme: "dark",
-            content_color_scheme: "system"
-          }
-        }
-      };
-    }
-
     return {
       state,
       theme: {
         images: {
-          theme_frame: overlayDataUrl,
-          additional_backgrounds: [state.oceanAsset]
+          theme_frame: prefs.showClouds ? state.cloudAsset : getEmptyFrameDataUrl(),
+          additional_backgrounds: [overlayDataUrl, state.oceanAsset]
         },
         colors: state.themeColors,
         properties: {
-          additional_backgrounds_alignment: ["left top"],
-          additional_backgrounds_tiling: ["repeat-x"],
+          additional_backgrounds_alignment: ["center top", "left top"],
+          additional_backgrounds_tiling: ["no-repeat", "repeat-x"],
           color_scheme: "dark",
           content_color_scheme: "system"
         }
